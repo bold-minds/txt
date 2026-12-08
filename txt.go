@@ -1,11 +1,13 @@
-// Package txt provides outcome-named string manipulation and formatting.
+// Package txt provides outcome-named string formatting and manipulation:
+// {} templates, named format verbs, and one-call helpers for the string
+// operations the standard library leaves to multi-line idioms.
 //
 // txt is the string-side counterpart to bold-minds/each and bold-minds/list:
 // instead of the terse verbs of fmt.Sprintf it exposes ergonomic outcome-named
 // formatters (Hex, Binary, Float, ...) plus direct helpers for the operations
 // Go's strings package keeps behind multi-line idioms — Between, Squish,
-// Substring, Truncate — and a cryptographically-random string generator with
-// configurable charsets.
+// Substring, Truncate, chainable with Mutate — and a cryptographically-random
+// string generator with configurable charsets.
 //
 // The library is pure stdlib, zero dependencies, and never panics on valid
 // input. See the README at https://github.com/bold-minds/txt for the full
@@ -190,25 +192,27 @@ func FormatAs(f FmtType, values ...any) string {
 // =============================================================================
 
 // Print writes args to stdout, dispatching between three modes based on
-// argument shape:
+// argument shape, checked in this order.
 //
-//  1. Map mode — exactly two args, a string template and a map[string]any:
-//     the template's {key} placeholders are substituted from the map.
-//     txt.Print("Hello {name}, you are {age}", map[string]any{
-//         "name": "Alice", "age": 30,
-//     })
-//     → "Hello Alice, you are 30"
+// Map mode: exactly two args, a string template and a map[string]any.
+// The template's {key} placeholders are substituted from the map.
 //
-//  2. Format mode — the first arg is a string containing "{}" placeholders;
-//     remaining args fill them positionally (same as Format + Println).
-//     txt.Print("user {} logged in", userID)
+//	txt.Print("Hello {name}, you are {age}", map[string]any{
+//		"name": "Alice", "age": 30,
+//	})
+//	// Hello Alice, you are 30
 //
-//  3. Multi-line mode — anything else: each arg is printed on its own line.
-//     txt.Print("line 1", "line 2", "line 3")
-//     txt.Print("ready") // single line, no substitution
+// Format mode: the first arg is a string containing "{}" placeholders;
+// the remaining args fill them positionally (same as Format + Println).
 //
-// Mode selection is deterministic and evaluated in the order above. If
-// the first arg is a string containing both {} and {key} placeholders,
+//	txt.Print("user {} logged in", userID)
+//
+// Multi-line mode: anything else. Each arg is printed on its own line.
+//
+//	txt.Print("line 1", "line 2", "line 3")
+//	txt.Print("ready") // single line, no substitution
+//
+// If the first arg is a string containing both {} and {key} placeholders,
 // Map mode takes priority when a map is supplied; otherwise Format mode
 // runs and {key} tokens are left untouched.
 func Print(args ...any) {
@@ -465,9 +469,9 @@ type RandomOption interface {
 
 // Random returns a cryptographically-random string of up to maxLen bytes,
 // drawn from a charset configured by the options. With no options it uses
-// all printable ASCII characters (letters + digits + symbols).
+// letters, digits and the Symbols set.
 //
-//	txt.Random(16)                                       // 16 chars, full printable ASCII
+//	txt.Random(16)                                       // 16 chars: letters, digits, symbols
 //	txt.Random(8, txt.AlphaNum())                        // 8 alphanumeric
 //	txt.Random(12, txt.Letters(), txt.AlphaStart())      // 12 letters, first is alpha
 //	txt.Random(20, txt.Lowercase(), txt.Exclude('l'))    // 20 lowercase minus 'l'
@@ -616,8 +620,8 @@ func (o includeOpt) apply(c *randomConfig) {
 	c.included = append(c.included, o.chars...)
 }
 
-// All uses the full printable-ASCII charset (letters + digits + symbols).
-// This is the default when no charset option is provided.
+// All uses letters, digits and the Symbols set. This is the default when
+// no charset option is provided.
 func All() RandomOption { return charsetOpt{charset: charsDefault} }
 
 // AlphaNum uses upper + lower case letters and digits.
@@ -635,7 +639,8 @@ func Uppercase() RandomOption { return charsetOpt{charset: charsUpper} }
 // Numbers uses decimal digits only.
 func Numbers() RandomOption { return charsetOpt{charset: charsDigit} }
 
-// Symbols uses the standard printable ASCII symbol set.
+// Symbols uses these 26 ASCII symbols: !@#$%^&*()_+-=[]{}|;:,.<>?
+// (not space, quotes, backquote, slashes or tilde).
 func Symbols() RandomOption { return charsetOpt{charset: charsSymbol} }
 
 // Chars uses exactly the provided characters as the charset. Duplicate

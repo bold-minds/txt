@@ -1,117 +1,190 @@
+# CI for the bold-minds Go libraries.
+#
+# Copy this file unchanged except for the values under "Per-repo values"
+# in the env block below. Everything else is shared:
+#
+# - The oldest Go version tested is read from go.mod by actions/setup-go.
+#   It uses the `toolchain` line if go.mod has one, else the `go` line,
+#   so leave `toolchain` out of go.mod if you want the floor tested.
+# - Actions are pinned to full commit SHAs; Dependabot (github-actions
+#   ecosystem in .github/dependabot.yml) keeps the SHAs and the version
+#   comments current.
+# - Branch protection should require the single "ci-ok" check, which
+#   passes only when every other job in this workflow passed.
 name: tests
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+  workflow_dispatch:
 
-# Read-only by default. This workflow never writes back to the repo —
-# badges are served directly by shields.io from public GitHub APIs and
-# pkg.go.dev, and coverage is written to a public gist via
-# schneegans/dynamic-badges-action (using GIST_TOKEN, a PAT with `gist`
-# scope — not a GITHUB_TOKEN, so it doesn't touch the repo at all).
+# Read-only token for every job. Nothing here writes to the repository;
+# the coverage badge is written to a gist with the GIST_TOKEN secret.
 permissions:
   contents: read
+
+# One run per branch or pull request. A new push to a pull request
+# cancels the run it supersedes; runs on main are never cancelled, so
+# every commit on main gets a result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # ---- Per-repo values --------------------------------------------------
+  # Gist that holds coverage.json for the README coverage badge. Leave it
+  # empty to skip the badge update. When set, the GIST_TOKEN secret must
+  # hold a token with the `gist` scope.
+  COVERAGE_GIST_ID: '44ed073eefff41adcb04961aef888e84'
+  # Minimum total statement coverage, in percent. 0 turns the check off.
+  COVERAGE_FLOOR: '80'
+  # ---- Shared values ----------------------------------------------------
+  GOLANGCI_LINT_VERSION: v2.15.0
+  GOVULNCHECK_VERSION: v1.10.0
 
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup Go
-        uses: actions/setup-go@v7
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: 'stable'
+          go-version: stable
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go mod tidy
+        run: |
+          go mod tidy
+          if [ -n "$(git status --porcelain -- go.mod go.sum)" ]; then
+            echo "go.mod or go.sum is not tidy; run 'go mod tidy' and commit:"
+            git diff -- go.mod go.sum
+            exit 1
+          fi
+
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          # golangci-lint-action@v7 is required to run golangci-lint v2.
-          # v6 of the action only supports v1 binaries and fails with
-          # "golangci-lint v2 is not supported by golangci-lint-action
-          # v6, you must update to golangci-lint-action v7" when asked
-          # for a v2 version. The .golangci.yml in this repo uses the
-          # v2 config schema (`version: "2"`), which v1 binaries
-          # rejected with "the configuration contains invalid elements".
-          # The binary must be built with a Go at least as new as Go
-          # 'stable' (1.27 now); older ones fail typecheck on the stdlib.
-          version: v2.15.0
-          args: --timeout=10m
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
 
   test:
+    name: test (${{ matrix.os }}, ${{ matrix.go }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-latest ]
-        go-version: [ '1.21', 'stable' ]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # "go.mod" = the version go.mod declares (the oldest supported);
+        # "stable" = the latest Go release.
+        go: [go.mod, stable]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      # Fail instead of silently downloading a newer toolchain, so the
+      # go.mod leg really tests the version go.mod declares.
+      GOTOOLCHAIN: local
+    defaults:
+      run:
+        # bash on every OS, so quoting and flags behave the same on Windows.
+        shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup Go
-        uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ matrix.go-version }}
+          go-version: ${{ matrix.go != 'go.mod' && matrix.go || '' }}
+          go-version-file: ${{ matrix.go == 'go.mod' && 'go.mod' || '' }}
 
-      - name: Install dependencies
-        run: go mod download
+      - name: Build
+        run: go build ./...
 
-      # Build validation (cross-platform).
-      # Conditionally diffs go.sum only if present — pure-stdlib children have none.
-      - name: Build validation
-        shell: bash
+      # The race detector runs on Linux only; the other legs run the same
+      # tests without it.
+      - name: Test
         run: |
-          go build ./...
-          go mod tidy
-          git diff --exit-code go.mod
-          if [ -f go.sum ]; then
-            git diff --exit-code go.sum
-          fi
+          args=(-count=1 -coverprofile=coverage.out)
+          if [ "$RUNNER_OS" = "Linux" ]; then args+=(-race); fi
+          go test "${args[@]}" ./...
 
-      # Split Unix and Windows runs because PowerShell's default argument
-      # parsing splits `./...` into `./...` and `.out` (treating the
-      # trailing `.out` from `coverage.out` as a separate package path),
-      # which then fails with `FAIL .out [setup failed]` even though all
-      # the real tests pass. Quoting the coverprofile argument avoids the
-      # split on Windows; the rest of the bold-minds family also drops
-      # `-race` on Windows because the quoted form has subtle interaction
-      # issues with the race detector's instrumentation on pwsh.
-      - name: Run tests (Unix)
-        if: runner.os != 'Windows'
-        run: go test -v -race -coverprofile=coverage.out ./...
+      # Each benchmark runs once (b.N = 1) to prove it compiles and does
+      # not panic. Timings from shared runners are noise, so none are kept.
+      - name: Benchmarks (smoke)
+        run: go test -run='^$' -bench=. -benchtime=1x ./...
 
-      - name: Run tests (Windows)
-        if: runner.os == 'Windows'
-        run: go test -v -coverprofile="coverage.out" ./...
-
-      - name: Run benchmarks
-        run: go test -bench=. -benchmem ./...
-
-      # Coverage badge: on a successful push to main from ubuntu-latest only,
-      # extract the total coverage percent from coverage.out and write it to
-      # the repo's public gist via schneegans/dynamic-badges-action. shields.io
-      # reads the gist via endpoint= mode. Requires GIST_TOKEN repo secret
-      # (gist scope only). PRs and Windows/macOS runs skip this step.
-      - name: Extract coverage percent
+      - name: Coverage
         id: coverage
-        if: matrix.os == 'ubuntu-latest' && matrix.go-version == 'stable' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: runner.os == 'Linux' && matrix.go == 'stable'
         run: |
-          pct=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%",""); print $3}')
+          pct="$(go tool cover -func=coverage.out | awk '/^total:/ { sub(/%/, "", $3); print $3 }')"
           echo "pct=$pct" >> "$GITHUB_OUTPUT"
+          echo "Total coverage: ${pct}% (floor: ${COVERAGE_FLOOR}%)"
+          awk -v p="$pct" -v f="$COVERAGE_FLOOR" 'BEGIN { exit !(p + 0 >= f + 0) }'
 
-      - name: Update coverage badge gist
-        if: matrix.os == 'ubuntu-latest' && matrix.go-version == 'stable' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: schneegans/dynamic-badges-action@v1.9.0
+      - name: Update coverage badge
+        if: >-
+          runner.os == 'Linux' && matrix.go == 'stable' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          env.COVERAGE_GIST_ID != ''
+        uses: schneegans/dynamic-badges-action@28b0fa8bdeb46170ac397105ece0c1fe58f68910 # v1.9.0
         with:
           auth: ${{ secrets.GIST_TOKEN }}
-          gistID: 44ed073eefff41adcb04961aef888e84
+          gistID: ${{ env.COVERAGE_GIST_ID }}
           filename: coverage.json
           label: coverage
           message: ${{ steps.coverage.outputs.pct }}%
           valColorRange: ${{ steps.coverage.outputs.pct }}
           minColorRange: 50
           maxColorRange: 95
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+
+      # Reports known vulnerabilities in dependencies and the standard
+      # library that the code actually calls.
+      - name: govulncheck
+        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
+
+  # The one check to require in branch protection. A job skipped because
+  # a job it needs failed counts as passing there, so this job runs
+  # always() and fails unless every job it needs succeeded.
+  ci-ok:
+    if: always()
+    needs: [lint, test, vulncheck]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check job results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              exit 1
+            fi
+          done

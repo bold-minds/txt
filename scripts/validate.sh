@@ -1,7 +1,8 @@
 #!/bin/bash
 # 🚀 Validation Script
-# Comprehensive validation pipeline for local development and CI/CD
-# Compatible with Linux, macOS, and CI environments
+# Runs the repository's checks locally or in CI: lint, build, tests,
+# coverage, docs. See scripts/README.md for the step list.
+# Linux, macOS and other bash environments; needs only Go and git.
 
 set -euo pipefail  # 💥 Fail fast on any error
 
@@ -24,15 +25,11 @@ START_TIME=$(date +%s)
 
 # 🔧 Configuration
 MODE=${1:-"local"}  # local|ci
-if [[ "$MODE" != "local" && "$MODE" != "ci" ]]; then
-    echo "ERROR: unknown mode '$MODE' (expected 'local' or 'ci')" >&2
-    exit 2
-fi
-COVERAGE_THRESHOLD=${COVERAGE_THRESHOLD:-80}
+COVERAGE_THRESHOLD=${COVERAGE_THRESHOLD:-80}  # keep in step with COVERAGE_FLOOR in .github/workflows/test.yaml
 TEST_TIMEOUT=${TEST_TIMEOUT:-10m}
+GOLANGCI_LINT_VERSION=${GOLANGCI_LINT_VERSION:-v2.15.0}  # same version CI pins in test.yaml
 INTEGRATION_TAG=${INTEGRATION_TAG:-integration}
 SKIP_INTEGRATION=${SKIP_INTEGRATION:-false}  # Flag to disable integration tests
-GOLANGCI_LINT_VERSION=${GOLANGCI_LINT_VERSION:-v2.0.2}
 
 # 🎯 Helper functions
 print_header() {
@@ -115,11 +112,13 @@ check_environment() {
         return 1
     fi
     
-    local go_version
-    go_version=$(go version | grep -oE 'go[0-9]+\.[0-9]+' | head -1 | sed 's/^go//')
-    local required_version="1.21"
-    
-    if [[ $(echo -e "$required_version\n$go_version" | sort -V | head -n1) != "$required_version" ]]; then
+    # Installed Go must be at least the version go.mod declares.
+    local go_version required_version
+    go_version=$(go env GOVERSION)
+    go_version=${go_version#go}
+    required_version=$(go list -m -f '{{.GoVersion}}')
+
+    if [[ $(printf '%s\n%s\n' "$required_version" "$go_version" | sort -V | head -n1) != "$required_version" ]]; then
         echo "Go version $go_version is below required $required_version"
         return 1
     fi
@@ -142,49 +141,38 @@ check_environment() {
     return 0
 }
 
-# 🔍 Comprehensive linting with golangci-lint (includes security, TODOs, style)
+# 🔍 Linting: gofmt, then golangci-lint (go vet, staticcheck, gosec and the
+# rest of .golangci.yml) at the version CI pins
 run_linting() {
-    # Add GOPATH/bin to PATH if not already there.
-    # Declare and assign separately so `set -e` still sees a failing `go env`.
-    local gopath_bin
-    gopath_bin="$(go env GOPATH)/bin"
-    if [[ ":$PATH:" != *":$gopath_bin:"* ]]; then
-        export PATH="$gopath_bin:$PATH"
-        print_info "Added $gopath_bin to PATH"
-    fi
-    
-    # Check if golangci-lint is available
-    if ! command -v golangci-lint >/dev/null 2>&1; then
-        print_warning "golangci-lint not found, installing pinned version ${GOLANGCI_LINT_VERSION}..."
-        if ! go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"; then
-            echo "Failed to install golangci-lint ${GOLANGCI_LINT_VERSION}"
-            echo "Try manual installation: https://golangci-lint.run/welcome/install/"
-            return 1
-        fi
-        print_info "golangci-lint ${GOLANGCI_LINT_VERSION} installed successfully"
-    fi
-    
-    # Run golangci-lint
-    local lint_output
-    local lint_exit_code=0
-    lint_output=$(golangci-lint run --timeout=$TEST_TIMEOUT ./... 2>&1) || lint_exit_code=$?
-    
-    if [[ $lint_exit_code -ne 0 ]]; then
-        echo "Linting failed:"
-        echo "$lint_output"
+    local unformatted
+    unformatted=$(gofmt -l .)
+    if [[ -n "$unformatted" ]]; then
+        echo "These files need gofmt:"
+        echo "$unformatted"
         return 1
     fi
-    
-    print_info "Code passes all lint checks (security, TODOs, style, and more)! 🧹"
+
+    # Use an installed golangci-lint only if it is the pinned version;
+    # otherwise build the pinned version with `go run` (cached after the
+    # first run).
+    local lint_cmd=(go run "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}")
+    if command -v golangci-lint >/dev/null 2>&1 &&
+        [[ "$(golangci-lint version --short 2>/dev/null)" == "${GOLANGCI_LINT_VERSION#v}" ]]; then
+        lint_cmd=(golangci-lint)
+    fi
+    print_info "golangci-lint ${GOLANGCI_LINT_VERSION}"
+
+    if ! "${lint_cmd[@]}" run --timeout="$TEST_TIMEOUT" ./...; then
+        return 1
+    fi
+
+    print_info "gofmt and golangci-lint passed 🧹"
     return 0
 }
 
 # 🏗️ Build validation
 validate_build() {
-    # Note: intentionally NOT running `go clean -cache` here. That wipes the
-    # user-wide Go build cache (~/.cache/go-build) and would force a full
-    # rebuild of every other Go project on the developer's machine. The
-    # cache is content-addressed and does not go stale.
+    # Build all packages
     if ! go build ./...; then
         return 1
     fi
@@ -220,20 +208,15 @@ validate_build() {
 
 # 🧪 Unit tests
 run_unit_tests() {
-    # Array form — avoids word-splitting pitfalls if flags ever contain spaces.
-    local test_args=(
-        -race
-        -timeout="$TEST_TIMEOUT"
-        -coverprofile=coverage.out
-        -covermode=atomic
-    )
+    # Always generate coverage for the coverage threshold check
+    local test_args=(-race -count=1 -timeout="$TEST_TIMEOUT" -coverprofile=coverage.out)
 
     print_info "Running unit tests with race detection..."
 
     if ! go test "${test_args[@]}" ./...; then
         return 1
     fi
-
+    
     print_info "All unit tests passed! 🧪"
     return 0
 }
@@ -251,13 +234,7 @@ run_integration_tests() {
             found_tests=true
             print_info "Found integration tests in $test_dir"
             
-            # Array form — matches run_unit_tests and avoids word-splitting
-            # pitfalls if flags ever contain spaces.
-            local test_args=(
-                -timeout="$TEST_TIMEOUT"
-                -tags="$INTEGRATION_TAG"
-            )
-            if ! go test "${test_args[@]}" "$test_dir/..."; then
+            if ! go test -timeout="$TEST_TIMEOUT" -tags="$INTEGRATION_TAG" "$test_dir/..."; then
                 return 1
             fi
         fi
@@ -278,22 +255,18 @@ validate_coverage() {
         print_warning "No coverage file found, skipping coverage check"
         return 0
     fi
-
+    
     print_info "Analyzing test coverage..."
-
-    # Parse the total from the existing coverage.out that run_unit_tests
-    # already produced. Do NOT re-run the test suite just to re-extract
-    # the number — coverage.out is authoritative.
+    
+    # Total statement coverage across all packages, computed the same way
+    # as the Coverage step in .github/workflows/test.yaml.
     local coverage_percent
-    coverage_percent=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/,"",$3); print $3}')
-    if [[ -z "$coverage_percent" ]]; then
-        coverage_percent="0.0"
-    fi
+    coverage_percent=$(go tool cover -func=coverage.out | awk '/^total:/ { sub(/%/, "", $3); print $3 }')
 
     print_info "Current coverage: ${coverage_percent}%"
-    
+
     # Check threshold
-    if (( $(echo "$coverage_percent < $COVERAGE_THRESHOLD" | bc -l) )); then
+    if ! awk -v p="$coverage_percent" -v f="$COVERAGE_THRESHOLD" 'BEGIN { exit !(p + 0 >= f + 0) }'; then
         echo "Coverage ${coverage_percent}% is below threshold ${COVERAGE_THRESHOLD}%"
         return 1
     fi
@@ -311,7 +284,7 @@ validate_coverage() {
 # 📚 Documentation validation
 validate_documentation() {
     print_info "Checking documentation..."
-
+    
     # Check for main README.md in project root
     if [[ ! -f "README.md" ]]; then
         print_warning "No README.md found in project root"
@@ -322,20 +295,15 @@ validate_documentation() {
     else
         print_info "Project README.md found ✓"
     fi
-
-    # Optional: check for README.md in common package directories if any
-    # exist. nullglob prevents iterating over the literal glob pattern
-    # when no matches are found (the flat-layout case for this repo).
-    local saved_nullglob
-    saved_nullglob=$(shopt -p nullglob || true)
-    shopt -s nullglob
+    
+    # Optional: Check for README.md in common package directories (if they exist)
     for dir in internal/*/ pkg/*/ cmd/*/; do
-        if [[ ! -f "${dir}README.md" ]]; then
+        if [[ -d "$dir" && ! -f "${dir}README.md" ]]; then
             print_warning "Missing README.md in $dir (optional)"
+            # Don't increment counter - this is just informational
         fi
     done
-    eval "$saved_nullglob"
-
+    
     print_info "Documentation validation completed! 📚"
     return 0
 }
@@ -365,13 +333,11 @@ final_validation() {
 
 # 📈 Performance summary
 print_summary() {
-    # Declare then assign so `set -e` sees any failing command substitution
-    # (SC2155: `local var=$(cmd)` always returns 0 and masks errors).
-    local end_time duration minutes seconds
+    local end_time
     end_time=$(date +%s)
-    duration=$((end_time - START_TIME))
-    minutes=$((duration / 60))
-    seconds=$((duration % 60))
+    local duration=$((end_time - START_TIME))
+    local minutes=$((duration / 60))
+    local seconds=$((duration % 60))
     
     echo -e "\n${PURPLE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
     echo -e "${PURPLE}📈 VALIDATION SUMMARY${NC}"
@@ -402,8 +368,8 @@ main() {
     
     # Core validation steps (streamlined - no overlap with golangci-lint)
     run_step "Environment Check" "check_environment" "🔍" || exit 1
-    run_step "Comprehensive Linting" "run_linting" "🔍" || exit 1  # golangci-lint handles: formatting, static analysis, security, style
-    run_step "Build Validation" "validate_build" "🏠️" || exit 1
+    run_step "Linting" "run_linting" "🔍" || exit 1  # gofmt, then golangci-lint (go vet, staticcheck, gosec, ...)
+    run_step "Build Validation" "validate_build" "🏗️" || exit 1
     run_step "Unit Tests" "run_unit_tests" "🧪" || exit 1
     
     # Integration tests - can be skipped with SKIP_INTEGRATION=true
@@ -416,7 +382,7 @@ main() {
     run_step "Coverage Check" "validate_coverage" "📊" || exit 1
     run_step "Documentation" "validate_documentation" "📚" || exit 1
     run_step "Final Validation" "final_validation" "🧹" || exit 1
-    
+
     print_summary
     
     # Exit with appropriate code

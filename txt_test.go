@@ -250,9 +250,9 @@ func TestPrint_WritesToStdout(t *testing.T) {
 
 func TestBetween(t *testing.T) {
 	cases := []struct {
-		name       string
-		s, a, b    string
-		want       string
+		name    string
+		s, a, b string
+		want    string
 	}{
 		{"basic-brackets", "foo [bar] baz", "[", "]", "bar"},
 		{"query-param", "a=1&b=2", "a=", "&", "1"},
@@ -306,10 +306,10 @@ func TestSquish(t *testing.T) {
 
 func TestSubstring(t *testing.T) {
 	cases := []struct {
-		name           string
-		s              string
-		start, length  int
-		want           string
+		name          string
+		s             string
+		start, length int
+		want          string
 	}{
 		{"basic", "hello", 0, 3, "hel"},
 		{"middle", "hello", 1, 3, "ell"},
