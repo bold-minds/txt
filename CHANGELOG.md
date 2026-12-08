@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-08
+
+No change to the exported API or its behavior.
+
+### Changed
+- README rewritten in the shorter shared shape, with every exported identifier and its real signature, and examples that compile and print the output shown.
+- CI: the shared bold-minds workflow. Tests run on Linux, macOS and Windows with Go 1.21 (the `go.mod` floor) and the latest stable Go, with the race detector on Linux, an 80% coverage floor, golangci-lint v2, govulncheck and CodeQL. Actions are pinned to commit SHAs. The coverage badge keeps its gist.
+- Shared `.golangci.yml`, `dependabot.yml` and `scripts/validate.sh`.
+- `txt.go` and `txt_test.go` are gofmt-clean; the `Print` doc comment shows each mode with its own code block.
+
+### Fixed
+- README: `Truncate` returns `(kept, removed string)`, not `string`; the examples now use both results or discard the second.
+- README: `Print` takes `(args ...any)`, not `(template string, args ...any)`; its three modes, including `{key}` map mode, are documented.
+- README: `Mutate`, `MutateOption`, `BetweenOp`, `SubstringOp` and `TruncateOp` (added in 0.2.0) were not documented.
+- README and doc comments: the default `Random` charset is letters, digits and the 26 `Symbols()` characters, not all printable ASCII.
+- README: benchmark numbers regenerated with the CPU and Go version named; the function count is 24; removed a hard-coded coverage percentage and a link to a `PRINCIPLES.md` that does not exist.
+
 ## [0.2.0] — 2026-04-05
 
 ### Changed — BREAKING

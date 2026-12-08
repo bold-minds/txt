@@ -1,11 +1,13 @@
-// Package txt provides outcome-named string manipulation and formatting.
+// Package txt provides outcome-named string formatting and manipulation:
+// {} templates, named format verbs, and one-call helpers for the string
+// operations the standard library leaves to multi-line idioms.
 //
 // txt is the string-side counterpart to bold-minds/each and bold-minds/list:
 // instead of the terse verbs of fmt.Sprintf it exposes ergonomic outcome-named
 // formatters (Hex, Binary, Float, ...) plus direct helpers for the operations
 // Go's strings package keeps behind multi-line idioms — Between, Squish,
-// Substring, Truncate — and a cryptographically-random string generator with
-// configurable charsets.
+// Substring, Truncate, chainable with Mutate — and a cryptographically-random
+// string generator with configurable charsets.
 //
 // The library is pure stdlib, zero dependencies, and never panics on valid
 // input. See the README at https://github.com/bold-minds/txt for the full
@@ -467,9 +469,9 @@ type RandomOption interface {
 
 // Random returns a cryptographically-random string of up to maxLen bytes,
 // drawn from a charset configured by the options. With no options it uses
-// all printable ASCII characters (letters + digits + symbols).
+// letters, digits and the Symbols set.
 //
-//	txt.Random(16)                                       // 16 chars, full printable ASCII
+//	txt.Random(16)                                       // 16 chars: letters, digits, symbols
 //	txt.Random(8, txt.AlphaNum())                        // 8 alphanumeric
 //	txt.Random(12, txt.Letters(), txt.AlphaStart())      // 12 letters, first is alpha
 //	txt.Random(20, txt.Lowercase(), txt.Exclude('l'))    // 20 lowercase minus 'l'
@@ -618,8 +620,8 @@ func (o includeOpt) apply(c *randomConfig) {
 	c.included = append(c.included, o.chars...)
 }
 
-// All uses the full printable-ASCII charset (letters + digits + symbols).
-// This is the default when no charset option is provided.
+// All uses letters, digits and the Symbols set. This is the default when
+// no charset option is provided.
 func All() RandomOption { return charsetOpt{charset: charsDefault} }
 
 // AlphaNum uses upper + lower case letters and digits.
@@ -637,7 +639,8 @@ func Uppercase() RandomOption { return charsetOpt{charset: charsUpper} }
 // Numbers uses decimal digits only.
 func Numbers() RandomOption { return charsetOpt{charset: charsDigit} }
 
-// Symbols uses the standard printable ASCII symbol set.
+// Symbols uses these 26 ASCII symbols: !@#$%^&*()_+-=[]{}|;:,.<>?
+// (not space, quotes, backquote, slashes or tilde).
 func Symbols() RandomOption { return charsetOpt{charset: charsSymbol} }
 
 // Chars uses exactly the provided characters as the charset. Duplicate
