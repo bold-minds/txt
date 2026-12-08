@@ -35,8 +35,9 @@ jobs:
           # for a v2 version. The .golangci.yml in this repo uses the
           # v2 config schema (`version: "2"`), which v1 binaries
           # rejected with "the configuration contains invalid elements".
-          # Pin v2.0.2 to match the rest of the bold-minds family.
-          version: v2.0.2
+          # v2.0.2 was built with an older Go and misread code under Go
+          # 'stable' ("missing return" after a panic); v2.11.4 reads it.
+          version: v2.11.4
           args: --timeout=10m
 
   test:
