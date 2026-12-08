@@ -190,25 +190,27 @@ func FormatAs(f FmtType, values ...any) string {
 // =============================================================================
 
 // Print writes args to stdout, dispatching between three modes based on
-// argument shape:
+// argument shape, checked in this order.
 //
-//  1. Map mode — exactly two args, a string template and a map[string]any:
-//     the template's {key} placeholders are substituted from the map.
-//     txt.Print("Hello {name}, you are {age}", map[string]any{
-//         "name": "Alice", "age": 30,
-//     })
-//     → "Hello Alice, you are 30"
+// Map mode: exactly two args, a string template and a map[string]any.
+// The template's {key} placeholders are substituted from the map.
 //
-//  2. Format mode — the first arg is a string containing "{}" placeholders;
-//     remaining args fill them positionally (same as Format + Println).
-//     txt.Print("user {} logged in", userID)
+//	txt.Print("Hello {name}, you are {age}", map[string]any{
+//		"name": "Alice", "age": 30,
+//	})
+//	// Hello Alice, you are 30
 //
-//  3. Multi-line mode — anything else: each arg is printed on its own line.
-//     txt.Print("line 1", "line 2", "line 3")
-//     txt.Print("ready") // single line, no substitution
+// Format mode: the first arg is a string containing "{}" placeholders;
+// the remaining args fill them positionally (same as Format + Println).
 //
-// Mode selection is deterministic and evaluated in the order above. If
-// the first arg is a string containing both {} and {key} placeholders,
+//	txt.Print("user {} logged in", userID)
+//
+// Multi-line mode: anything else. Each arg is printed on its own line.
+//
+//	txt.Print("line 1", "line 2", "line 3")
+//	txt.Print("ready") // single line, no substitution
+//
+// If the first arg is a string containing both {} and {key} placeholders,
 // Map mode takes priority when a map is supplied; otherwise Format mode
 // runs and {key} tokens are left untouched.
 func Print(args ...any) {
