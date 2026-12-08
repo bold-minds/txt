@@ -25,11 +25,13 @@ START_TIME=$(date +%s)
 
 # 🔧 Configuration
 MODE=${1:-"local"}  # local|ci
-COVERAGE_THRESHOLD=${COVERAGE_THRESHOLD:-80}  # keep in step with COVERAGE_FLOOR in .github/workflows/test.yaml
+COVERAGE_THRESHOLD=${COVERAGE_THRESHOLD:-80}  # keep in step with coverage-floor in .github/workflows/test.yaml
 TEST_TIMEOUT=${TEST_TIMEOUT:-10m}
-GOLANGCI_LINT_VERSION=${GOLANGCI_LINT_VERSION:-v2.15.0}  # same version CI pins in test.yaml
+GOLANGCI_LINT_VERSION=${GOLANGCI_LINT_VERSION:-v2.15.0}  # same version CI pins in bold-minds/oss go-library.yml
 INTEGRATION_TAG=${INTEGRATION_TAG:-integration}
 SKIP_INTEGRATION=${SKIP_INTEGRATION:-false}  # Flag to disable integration tests
+OSS_REF=${OSS_REF:-main}  # bold-minds/oss version that supplies the lint config and README check
+OSS_DIR=""  # set by find_oss_tools
 
 # 🎯 Helper functions
 print_header() {
@@ -137,12 +139,43 @@ check_environment() {
         return 1
     fi
     
+    if ! find_oss_tools; then
+        return 1
+    fi
+
     print_info "Environment checks passed! 🌟"
     return 0
 }
 
+# 🧰 The shared lint config and README check live in bold-minds/oss, as
+# in CI. In oss itself they are this repository; anywhere else they come
+# from the Go module cache (go mod download, cached after the first run).
+find_oss_tools() {
+    if [[ "$(go list -m 2>/dev/null)" == "github.com/bold-minds/oss" ]]; then
+        OSS_DIR="$PWD"
+        return 0
+    fi
+
+    local tmp json
+    tmp=$(mktemp -d)
+    # An empty directory, so go.mod of this repository is not touched.
+    if ! json=$(go -C "$tmp" mod download -json "github.com/bold-minds/oss@${OSS_REF}"); then
+        rmdir "$tmp"
+        echo "Could not download github.com/bold-minds/oss@${OSS_REF} for the shared lint config"
+        return 1
+    fi
+    rmdir "$tmp"
+    OSS_DIR=$(printf '%s\n' "$json" | sed -n 's/^[[:space:]]*"Dir": "\(.*\)",$/\1/p')
+    if [[ ! -f "$OSS_DIR/.golangci.yml" ]]; then
+        echo "github.com/bold-minds/oss@${OSS_REF} has no .golangci.yml"
+        return 1
+    fi
+    print_info "Shared lint config and README check: bold-minds/oss@${OSS_REF}"
+    return 0
+}
+
 # 🔍 Linting: gofmt, then golangci-lint (go vet, staticcheck, gosec and the
-# rest of .golangci.yml) at the version CI pins
+# rest of the shared .golangci.yml from bold-minds/oss) at the version CI pins
 run_linting() {
     local unformatted
     unformatted=$(gofmt -l .)
@@ -162,12 +195,22 @@ run_linting() {
     fi
     print_info "golangci-lint ${GOLANGCI_LINT_VERSION}"
 
-    if ! "${lint_cmd[@]}" run --timeout="$TEST_TIMEOUT" ./...; then
+    if ! "${lint_cmd[@]}" run --config="$OSS_DIR/.golangci.yml" --timeout="$TEST_TIMEOUT" ./...; then
         return 1
     fi
 
     print_info "gofmt and golangci-lint passed 🧹"
     return 0
+}
+
+# 📖 README examples: every complete Go program in README.md compiles
+# against this module and prints the output block that follows it
+run_readme_check() {
+    if [[ ! -f README.md ]]; then
+        print_warning "No README.md, nothing to check"
+        return 0
+    fi
+    go -C "$OSS_DIR" run ./scripts/readmecheck "$PWD"
 }
 
 # 🏗️ Build validation
@@ -369,6 +412,7 @@ main() {
     # Core validation steps (streamlined - no overlap with golangci-lint)
     run_step "Environment Check" "check_environment" "🔍" || exit 1
     run_step "Linting" "run_linting" "🔍" || exit 1  # gofmt, then golangci-lint (go vet, staticcheck, gosec, ...)
+    run_step "README Examples" "run_readme_check" "📖" || exit 1
     run_step "Build Validation" "validate_build" "🏗️" || exit 1
     run_step "Unit Tests" "run_unit_tests" "🧪" || exit 1
     
