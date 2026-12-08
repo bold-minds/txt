@@ -3,7 +3,7 @@
 Outcome-named string formatting and manipulation for Go: `{}` templates, named format verbs, and one-call helpers for the string operations the standard library leaves to multi-line idioms.
 
 [![tests](https://github.com/bold-minds/txt/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/bold-minds/txt/actions/workflows/test.yaml)
-[![coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/bold-admin/44ed073eefff41adcb04961aef888e84/raw/coverage.json)](https://github.com/bold-minds/txt/actions/workflows/test.yaml)
+[![coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/clairevnext/5cd623d2af99c954a868dc9eb3a59706/raw/coverage.json)](https://github.com/bold-minds/txt/actions/workflows/test.yaml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/bold-minds/txt.svg)](https://pkg.go.dev/github.com/bold-minds/txt)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
